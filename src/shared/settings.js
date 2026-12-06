@@ -16,6 +16,11 @@ export const DEFAULT_SETTINGS = {
   pdfMarginMm: 10,
   pdfSmartBreaks: true,           // avoid cutting through text lines on page breaks
   openEditorAfterCapture: true,
+  afterCapture: 'editor',         // 'editor' | 'copy-editor' | 'copy'
+  redactScan: true,               // detect sensitive text (emails, phones, cards, IBANs) when capturing
+  redactTypes: ['email', 'phone', 'card', 'iban'],
+  autoRedact: false,              // blur detected items automatically
+  redactStyle: 'blur',            // 'blur' | 'pixelate' | 'solid'
 
   // Recording
   recSource: 'tab',               // 'tab' | 'screen'

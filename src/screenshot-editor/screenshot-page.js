@@ -8,6 +8,9 @@ import { formatBytes, formatDate } from '../shared/format.js';
 import { expandPattern } from '../shared/filenames.js';
 import { downloadBlob } from '../shared/downloads.js';
 import { outputSize, SegmentSource, buildBlurPatches } from '../image-processing/renderer.js';
+import { addRedactions } from '../redaction/apply.js';
+import { summarizeSensitive } from '../redaction/detect.js';
+import { promptText, confirmDialog } from '../shared/ui.js';
 
 const params = new URLSearchParams(location.search);
 const itemId = params.get('id');
@@ -18,13 +21,15 @@ let doc = { annotations: [], crop: null, rotation: 0 };
 const undoStack = []; const redoStack = [];
 let tool = 'select'; let selectedId = null;
 let style = { color: '#ef4444', width: 6, fontSize: 36, fill: false, blurMode: 'blur', strength: 14 };
+let showSensitive = false;
+const controls = {};
 let zoom = 1; let fitMode = true;
 const blurUrls = new Map();
 let svg; let stage;
 
 const TOOLS = [
   ['select', 'select', 'Select / move (V)'], ['arrow', 'arrow', 'Arrow (A)'], ['rect', 'rect', 'Rectangle (R)'], ['ellipse', 'ellipse', 'Ellipse (E)'],
-  ['highlight', 'highlight', 'Highlight area (H)'], ['text', 'text', 'Text (T)'], ['pen', 'pen', 'Freehand (P)'], ['blur', 'blur', 'Blur sensitive area (B)'], ['crop', 'crop', 'Crop (C)'],
+  ['highlight', 'highlight', 'Highlight area (H)'], ['text', 'text', 'Text (T)'], ['pen', 'pen', 'Freehand (P)'], ['blur', 'blur', 'Blur sensitive area (B)'], ['step', 'step', 'Numbered step marker (N)'], ['crop', 'crop', 'Crop (C)'],
 ];
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -45,6 +50,7 @@ function changed() {
   updateInfo();
   updateToolbarState();
   refreshBlurPatches();
+  $('#sensitive-panel')?.refresh?.();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => putProject(itemId, doc).catch(() => {}), 400);
 }
@@ -76,7 +82,7 @@ async function refreshBlurPatches() {
 // ------------------------------------------------------------------ overlay rendering (SVG in source pixel space)
 function el(tag, attrs = {}) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v); return e; }
 
-function annToSvg(a) {
+function annToSvg(a, stepNo = 1) {
   const g = el('g', { 'data-id': a.id });
   const x = Math.min(a.x1, a.x2); const y = Math.min(a.y1, a.y2); const w = Math.abs(a.x2 - a.x1); const hh = Math.abs(a.y2 - a.y1);
   const common = { stroke: a.color, 'stroke-width': a.width, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
@@ -101,12 +107,17 @@ function annToSvg(a) {
     const t = el('text', { x: a.x1, y: a.y1, fill: a.color, 'font-size': a.fontSize, 'font-weight': 700, 'font-family': 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif', 'dominant-baseline': 'hanging' });
     String(a.text).split('\n').forEach((line, i) => { const ts = el('tspan', { x: a.x1, dy: i ? a.fontSize * 1.25 : 0 }); ts.textContent = line || ' '; t.append(ts); });
     g.append(t);
+  } else if (a.type === 'step') {
+    const r = a.size || 22;
+    g.append(el('circle', { cx: a.x1, cy: a.y1, r, fill: a.color, stroke: '#fff', 'stroke-width': Math.max(2, r * 0.14) }));
+    const t = el('text', { x: a.x1, y: a.y1 + r * 0.06, fill: '#fff', 'font-size': Math.round(r * (stepNo > 9 ? 0.95 : 1.15)), 'font-weight': 800, 'font-family': 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif', 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+    t.textContent = String(stepNo); g.append(t);
   } else if (a.type === 'blur') {
     const b = blurUrls.get(a.id);
     const clipId = `clip-${a.id}`;
     const cp = el('clipPath', { id: clipId }); cp.append(el('rect', { x, y, width: w, height: hh })); g.append(cp);
     if (b) g.append(el('image', { href: b.url, x: b.p.x, y: b.p.y, width: b.p.w, height: b.p.h, preserveAspectRatio: 'none', 'clip-path': `url(#${clipId})` }));
-    else g.append(el('rect', { x, y, width: w, height: hh, fill: '#888', 'fill-opacity': 0.6 }));
+    else g.append(el('rect', { x, y, width: w, height: hh, fill: '#9ca3af' })); // opaque until the blurred preview is ready
   }
   return g;
 }
@@ -117,6 +128,7 @@ function bbox(a) {
     for (let i = 0; i < a.points.length; i += 2) { x0 = Math.min(x0, a.points[i]); x1 = Math.max(x1, a.points[i]); y0 = Math.min(y0, a.points[i + 1]); y1 = Math.max(y1, a.points[i + 1]); }
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
+  if (a.type === 'step') { const r = a.size || 22; return { x: a.x1 - r, y: a.y1 - r, w: 2 * r, h: 2 * r }; }
   if (a.type === 'text') {
     const lines = String(a.text).split('\n');
     const w = Math.max(...lines.map((l) => l.length)) * a.fontSize * 0.58;
@@ -128,8 +140,13 @@ function bbox(a) {
 function renderOverlay(preview = null) {
   if (!svg) return;
   svg.replaceChildren();
-  for (const a of doc.annotations) svg.append(annToSvg(a));
+  for (const a of doc.annotations) if (a.type === 'blur') svg.append(annToSvg(a)); // redactions under everything else
+  let step = 0;
+  for (const a of doc.annotations) { if (a.type === 'step') step++; if (a.type !== 'blur') svg.append(annToSvg(a, step)); }
   if (preview) svg.append(annToSvg(preview));
+  if (showSensitive) {
+    for (const r of item.sensitive || []) svg.append(el('rect', { x: r.x - 2, y: r.y - 2, width: r.w + 4, height: r.h + 4, fill: 'rgba(245,158,11,.18)', stroke: '#f59e0b', 'stroke-width': 2, 'stroke-dasharray': '6 3', 'vector-effect': 'non-scaling-stroke' }));
+  }
   // crop mask
   const c = preview?.type === 'crop-preview' ? preview.rect : doc.crop;
   if (c) {
@@ -203,6 +220,11 @@ function attachInteraction() {
     }
     if (tool === 'text') { const hit = hitTest(p); if (hit?.type === 'text') startTextEdit({ x: hit.x1, y: hit.y1 }, hit); else startTextEdit(p); return; }
     if (tool === 'crop') { drag = { mode: 'crop', start: p }; return; }
+    if (tool === 'step') {
+      const a = { id: uid(), type: 'step', x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: style.color, size: Math.round((style.stepSize || 18) * (item.scale || 1)) };
+      commit((d) => d.annotations.push(a)); selectedId = a.id; renderOverlay();
+      return;
+    }
     const a = { id: uid(), type: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: tool === 'highlight' && style.color === '#ef4444' ? '#facc15' : style.color, width: style.width, fill: style.fill };
     if (tool === 'pen') a.points = [p.x, p.y];
     if (tool === 'blur') { a.mode = style.blurMode; a.strength = Math.round(style.strength * (item.scale || 1)); a.color = '#000'; }
@@ -300,7 +322,13 @@ function buildToolbar() {
   const fill = h('input', { type: 'checkbox' }); fill.addEventListener('change', () => { style.fill = fill.checked; });
   const blurMode = h('select', { title: 'Blur style' }, h('option', { value: 'blur' }, 'Blur'), h('option', { value: 'pixelate' }, 'Pixelate'), h('option', { value: 'solid' }, 'Solid box'));
   blurMode.addEventListener('change', () => { style.blurMode = blurMode.value; });
-  bar.append(color, h('label', {}, 'Width', width), h('label', {}, 'Text', font), h('label', {}, fill, 'Fill'), h('label', {}, 'Redact', blurMode), h('span', { class: 'sep' }));
+  Object.assign(controls, { color, width, font, fill, blurMode });
+  const presets = h('select', { id: 'presets', title: 'Annotation presets' });
+  presets.addEventListener('change', () => { const v = presets.value; presets.value = ''; onPreset(v); });
+  controls.presets = presets;
+  bar.append(color, h('label', {}, 'Width', width), h('label', {}, 'Text', font), h('label', {}, fill, 'Fill'), h('label', {}, 'Redact', blurMode), h('span', { class: 'sep' }),
+    h('label', { html: icon('star') }, presets), h('span', { class: 'sep' }));
+  refreshPresets();
   const btn = (id, ic, title, fn) => { const b = h('button', { class: 'btn icon', id, title, html: icon(ic) }); b.addEventListener('click', fn); return b; };
   bar.append(btn('undo', 'undo', 'Undo (Ctrl+Z)', undo), btn('redo', 'redo', 'Redo (Ctrl+Y)', redo),
     btn('del', 'trash', 'Delete selected (Del)', () => { if (selectedId) { commit((d) => { d.annotations = d.annotations.filter((a) => a.id !== selectedId); }); selectedId = null; renderOverlay(); updateToolbarState(); } }),
@@ -312,7 +340,115 @@ function buildToolbar() {
     h('span', { class: 'grow' }),
     btn('zoom-out', 'zoomOut', 'Zoom out', () => setZoom(zoom / 1.25)), h('span', { class: 'zoom-ind', id: 'zoom-ind' }), btn('zoom-in', 'zoomIn', 'Zoom in', () => setZoom(zoom * 1.25)),
     h('button', { class: 'btn', onclick: () => { fitMode = true; applyZoom(); } }, 'Fit'), h('button', { class: 'btn', onclick: () => setZoom(1) }, '100%'),
-    h('button', { class: 'btn', id: 'preview-result', html: `${icon('image')}<span>Preview result</span>`, onclick: previewResult }));
+    h('button', { class: 'btn', id: 'preview-result', html: `${icon('image')}<span>Preview result</span>`, onclick: previewResult }),
+    h('button', { class: 'btn primary', id: 'copy-image', title: 'Copy the edited image to the clipboard (Ctrl+C)', html: `${icon('copy')}<span>Copy</span>`, onclick: () => copyImage() }));
+}
+
+// ------------------------------------------------------------------ annotation presets (saved styles)
+const DEFAULT_PRESETS = [
+  { id: 'p-red-arrow', name: 'Red arrow (thick)', tool: 'arrow', color: '#ef4444', width: 10 },
+  { id: 'p-steps', name: 'Numbered steps (blue)', tool: 'step', color: '#2563eb' },
+  { id: 'p-steps-red', name: 'Numbered steps (red)', tool: 'step', color: '#dc2626' },
+  { id: 'p-highlight', name: 'Yellow highlight', tool: 'highlight', color: '#facc15' },
+  { id: 'p-box', name: 'Green box', tool: 'rect', color: '#16a34a', width: 6 },
+  { id: 'p-callout', name: 'Callout text (red, large)', tool: 'text', color: '#dc2626', fontSize: 48 },
+  { id: 'p-pixelate', name: 'Pixelate sensitive area', tool: 'blur', blurMode: 'pixelate' },
+  { id: 'p-redact', name: 'Solid black redaction', tool: 'blur', blurMode: 'solid' },
+];
+let presetList = DEFAULT_PRESETS;
+
+async function loadPresets() {
+  const { annotationPresets } = await chrome.storage.local.get('annotationPresets');
+  presetList = Array.isArray(annotationPresets) ? annotationPresets : DEFAULT_PRESETS;
+}
+async function savePresets(list) { presetList = list; await chrome.storage.local.set({ annotationPresets: list }); refreshPresets(); }
+
+function refreshPresets() {
+  const sel = controls.presets; if (!sel) return;
+  sel.replaceChildren(h('option', { value: '' }, 'Presets…'), ...presetList.map((p) => h('option', { value: p.id }, p.name)),
+    h('option', { value: '', disabled: true }, '──────────'), h('option', { value: '__save' }, '★ Save current style…'), h('option', { value: '__manage' }, 'Manage presets…'));
+}
+
+function applyPreset(p) {
+  tool = p.tool || tool;
+  for (const k of ['color', 'width', 'fontSize', 'fill', 'blurMode']) if (p[k] != null) style[k] = p[k];
+  controls.color.value = style.color; controls.width.value = style.width; controls.font.value = style.fontSize;
+  controls.fill.checked = !!style.fill; controls.blurMode.value = style.blurMode;
+  selectedId = null; renderOverlay(); updateToolbarState();
+  toast(`Preset: ${p.name}`);
+}
+
+async function onPreset(v) {
+  if (!v) return;
+  if (v === '__save') {
+    const label = { arrow: 'arrow', rect: 'box', ellipse: 'circle', highlight: 'highlight', text: 'text', pen: 'pen', blur: 'redaction', step: 'steps', select: 'style', crop: 'style' }[tool];
+    const name = await promptText('Save current style as a preset', `My ${label}`);
+    if (!name || !name.trim()) return;
+    await savePresets([...presetList, { id: `u-${uid()}`, name: name.trim(), tool: tool === 'select' || tool === 'crop' ? 'arrow' : tool, color: style.color, width: style.width, fontSize: style.fontSize, fill: style.fill, blurMode: style.blurMode }]);
+    toast('Preset saved', 'ok');
+    return;
+  }
+  if (v === '__manage') { managePresets(); return; }
+  const p = presetList.find((x) => x.id === v);
+  if (p) applyPreset(p);
+}
+
+function managePresets() {
+  const list = h('div', { class: 'col', style: { minWidth: '360px' } });
+  const render = () => list.replaceChildren(...presetList.map((p) => h('div', { class: 'row' },
+    h('span', { style: { width: '14px', height: '14px', borderRadius: '50%', background: p.color || '#888', flex: 'none' } }),
+    h('span', { class: 'grow' }, p.name),
+    h('button', { class: 'btn danger', onclick: async () => { await savePresets(presetList.filter((x) => x.id !== p.id)); render(); } }, 'Delete'))));
+  render();
+  const m = modal(h('div', { class: 'col' }, h('h2', {}, 'Annotation presets'), list,
+    h('div', { class: 'row', style: { justifyContent: 'space-between' } },
+      h('button', { class: 'btn', onclick: async () => { if (await confirmDialog('Restore default presets?', 'Your own presets will be removed.', 'Restore')) { await savePresets(DEFAULT_PRESETS); render(); } } }, 'Restore defaults'),
+      h('button', { class: 'btn primary', onclick: () => m.close() }, 'Done'))));
+}
+
+// ------------------------------------------------------------------ clipboard
+async function copyImage({ silent = false } = {}) {
+  const job = { ...baseJob(), cmd: 'png' };
+  const out = outputSize(doc, item.width, item.height);
+  const render = runWorker(job).then((res) => {
+    if (res.files.length > 1) throw new Error(`The image (${res.width} × ${res.height} px) is too large for the clipboard. Use Download instead.`);
+    return res.files[0];
+  });
+  try {
+    // The ClipboardItem takes a promise so the write starts inside the click (user activation).
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': render })]);
+    toast(`Copied to clipboard (${out.width} × ${out.height} px)`, 'ok');
+    window.__lastCopy = { ok: true, width: out.width, height: out.height };
+    return true;
+  } catch (e) {
+    window.__lastCopy = { ok: false, error: e.message };
+    if (!silent) toast(e.name === 'NotAllowedError' ? 'Chrome blocked the clipboard. Click “Copy” to try again.' : e.message, 'error', 6000);
+    return false;
+  }
+}
+
+// ------------------------------------------------------------------ sensitive data
+function sensitivePanel() {
+  const list = item.sensitive || [];
+  if (!list.length) return null;
+  const box = h('div', { class: 'notice warn col', id: 'sensitive-panel', style: { gap: '6px' } });
+  const render = () => {
+    const blurred = list.filter((r, i) => doc.annotations.some((a) => a.id === `redact-${i}-${r.x}-${r.y}`)).length;
+    const all = blurred === list.length;
+    const show = h('button', { class: 'btn', id: 'redact-show' }, showSensitive ? 'Hide' : 'Show');
+    show.addEventListener('click', () => { showSensitive = !showSensitive; renderOverlay(); render(); });
+    const blur = h('button', { class: 'btn primary', id: 'redact-all', disabled: all }, all ? '✓ All blurred' : 'Blur all');
+    blur.addEventListener('click', () => {
+      commit((d) => addRedactions(d, list, { style: settings.redactStyle, scale: item.scale || 1 }));
+      toast(`Blurred ${list.length} item(s)`, 'ok'); render();
+    });
+    box.replaceChildren(h('b', {}, all ? 'Sensitive data blurred' : 'Possible sensitive data found'),
+      h('span', { class: 'small' }, `${summarizeSensitive(list)} detected on the page.${all ? '' : ' They are not hidden yet.'}`),
+      h('div', { class: 'row' }, blur, show));
+  };
+  render();
+  box.refresh = render;
+  return box;
 }
 
 // ------------------------------------------------------------------ export
@@ -417,12 +553,13 @@ function buildSide() {
         h('dt', {}, 'Stored'), h('dd', {}, `${formatBytes(item.size)} lossless PNG`),
         h('dt', {}, 'Sections'), h('dd', {}, `${item.frames} screenshot(s) · ${item.segments.length} segment(s)`),
         h('dt', {}, 'Status'), h('dd', {}, item.status === 'complete' ? '✓ Complete' : item.status)),
-      status, ...(item.warnings || []).map((w) => h('div', { class: 'notice warn small' }, w))),
+      status, ...(item.warnings || []).map((w) => h('div', { class: 'notice warn small' }, w)), sensitivePanel()),
     h('hr'),
     h('div', { class: 'col', id: 'export-panel' }, h('h3', {}, 'Export'),
       h('div', { class: 'small muted' }, 'Output: ', h('b', { id: 'out-size' }, `${out.width} × ${out.height} px`), ' – full captured resolution'),
       h('label', { class: 'field' }, h('span', {}, 'File name'), name),
       h('label', { class: 'field' }, h('span', {}, 'JPG quality'), jpgQ),
+      h('button', { class: 'btn', id: 'export-copy', html: `${icon('copy')}<span>Copy image to clipboard</span>`, onclick: () => copyImage() }),
       h('button', { class: 'btn primary', id: 'export-jpg', html: `${icon('download')}<span>Download JPG</span>`, onclick: () => doExport('jpeg') }),
       h('div', { class: 'small muted' }, 'JPG is a lossy format: even at 100% some detail is approximated. Use PNG for pixel-exact copies.'),
       h('div', { class: 'small', id: 'jpg-warn', style: { color: 'var(--warn)' } }),
@@ -463,6 +600,7 @@ async function init() {
   svg = document.createElementNS(SVGNS, 'svg');
   svg.setAttribute('class', 'overlay'); svg.setAttribute('viewBox', `0 0 ${item.width} ${item.height}`); svg.setAttribute('preserveAspectRatio', 'none');
   stage.append(svg);
+  await loadPresets();
   buildToolbar(); buildSide(); attachInteraction();
   applyZoom(); updateToolbarState(); refreshBlurPatches();
   addEventListener('resize', () => { if (fitMode) applyZoom(); });
@@ -478,11 +616,18 @@ async function init() {
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
     if (k === 'delete' || k === 'backspace') { if (selectedId) { commit((d) => { d.annotations = d.annotations.filter((a) => a.id !== selectedId); }); selectedId = null; renderOverlay(); updateToolbarState(); } return; }
     if (k === 'escape') { selectedId = null; tool = 'select'; renderOverlay(); updateToolbarState(); return; }
-    const map = { v: 'select', a: 'arrow', r: 'rect', e: 'ellipse', h: 'highlight', t: 'text', p: 'pen', b: 'blur', c: 'crop' };
+    if ((e.ctrlKey || e.metaKey) && k === 'c' && !getSelection().toString()) { e.preventDefault(); copyImage(); return; }
+    const map = { v: 'select', a: 'arrow', r: 'rect', e: 'ellipse', h: 'highlight', t: 'text', p: 'pen', b: 'blur', n: 'step', c: 'crop' };
     if (map[k] && !e.ctrlKey && !e.metaKey) { tool = map[k]; updateToolbarState(); }
   });
   if (params.get('edit')) { tool = 'arrow'; updateToolbarState(); }
   if (params.get('export')) $('#export-panel').scrollIntoView();
+  if (params.get('toolarge')) toast('This capture is too large for the clipboard. Use Download JPG / PDF instead.', 'error', 8000);
+  if (params.get('copy')) {
+    // Copy requested but the page could not do it: copy from here (this tab has focus now).
+    const ok = await copyImage({ silent: true });
+    if (!ok) toast('Press “Copy” (or Ctrl+C) to copy the image to the clipboard.', '', 8000);
+  }
   // Allow renaming from the header
   $('#title').title = 'Double-click to rename';
   $('#title').addEventListener('dblclick', async () => {

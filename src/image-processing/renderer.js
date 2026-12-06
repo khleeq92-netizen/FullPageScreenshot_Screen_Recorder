@@ -1,3 +1,5 @@
+import { opaqueBlur } from './blur.js';
+
 // Screenshot edit renderer – shared by the editor page (previews) and the export worker (final output).
 //
 // The original capture (lossless PNG segments) is never modified. An edit document describes
@@ -117,9 +119,7 @@ export async function buildBlurPatches(src, doc, { scale = 1 } = {}) {
     } else if (a.mode === 'solid') {
       octx.fillStyle = a.color || '#000'; octx.fillRect(0, 0, ws, hs);
     } else {
-      octx.filter = `blur(${strength * scale}px)`;
-      octx.drawImage(base, 0, 0);
-      octx.filter = 'none';
+      octx.drawImage(opaqueBlur(base, 0, 0, ws, hs, strength * scale), 0, 0);
     }
     patches.set(a.id, { canvas: out, x: px, y: py, w: pw, h: ph, rect: { x, y, w, h } });
   }
@@ -137,7 +137,7 @@ function arrowHead(ctx, x1, y1, x2, y2, size) {
 }
 
 /** Draw a single vector annotation (source coordinates). */
-export function drawAnnotation(ctx, a, patches) {
+export function drawAnnotation(ctx, a, patches, stepNo = 1) {
   ctx.save();
   const color = a.color || '#ef4444';
   const lw = a.width || 4;
@@ -188,6 +188,18 @@ export function drawAnnotation(ctx, a, patches) {
       lines.forEach((l, i) => ctx.fillText(l, a.x1, a.y1 + i * lh));
       break;
     }
+    case 'step': {
+      // Numbered step marker: filled circle with a white ring and number (auto-numbered by order).
+      const r = a.size || 22;
+      ctx.beginPath(); ctx.arc(a.x1, a.y1, r, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+      ctx.lineWidth = Math.max(2, r * 0.14); ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${Math.round(r * (stepNo > 9 ? 0.95 : 1.15))}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(stepNo), a.x1, a.y1 + r * 0.06);
+      break;
+    }
     case 'blur': {
       const p = patches?.get(a.id);
       if (p) {
@@ -217,9 +229,14 @@ export async function renderRegion(ctx, src, doc, region, { scale = 1, patches =
   ctx.imageSmoothingEnabled = scale !== 1;
   ctx.imageSmoothingQuality = 'high';
   await src.drawRange(ctx, sb.y, sb.y + sb.h);
-  for (const a of doc?.annotations || []) {
-    if (a.hidden) continue;
-    drawAnnotation(ctx, a, patches);
+  // Redactions are part of the image: paint them first so arrows, steps and text stay on top.
+  const anns = doc?.annotations || [];
+  for (const a of anns) if (a.type === 'blur' && !a.hidden) drawAnnotation(ctx, a, patches);
+  let step = 0;
+  for (const a of anns) {
+    if (a.type === 'step') step++;
+    if (a.hidden || a.type === 'blur') continue;
+    drawAnnotation(ctx, a, patches, step);
   }
   ctx.restore();
 }

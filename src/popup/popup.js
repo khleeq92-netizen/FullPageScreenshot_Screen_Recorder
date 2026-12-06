@@ -44,6 +44,8 @@ async function renderHome() {
   };
   main.append(h('div', { class: 'actions' },
     act('capture-visible', 'visible', 'Capture Visible Screen', () => startCapture('visible'), !tab || /^(chrome|edge|about|devtools):/i.test(tab.url || '') && !/^chrome:\/\/newtab/.test(tab.url)),
+    act('capture-region', 'area', 'Select Area', () => startCapture('region'), !!reason),
+    act('capture-element', 'element', 'Capture Element', () => startCapture('element'), !!reason),
     act('open-editor', 'editor', 'Open Video Editor', () => openApp('editor')),
     act('open-history', 'history', 'Capture History', () => openApp('history')),
     act('open-settings2', 'settings', 'Settings', () => openApp('settings'))));
@@ -90,8 +92,12 @@ function renderCaptureProgress(st) {
 
 async function startCapture(mode) {
   try {
+    const s = await getSettings();
     await send('capture:start', { mode, tabId: tab?.id });
-    if (mode === 'visible') { toast('Capturing…'); }
+    // Area/element selection happens on the page, and clipboard copies need the page to have focus:
+    // close the popup so the page gets mouse and keyboard input.
+    if (mode === 'region' || mode === 'element' || (s.afterCapture || '').startsWith('copy')) window.close();
+    else if (mode === 'visible') toast('Capturing…');
   } catch (e) { toast(e.message, 'error'); }
 }
 

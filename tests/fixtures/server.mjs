@@ -87,7 +87,30 @@ function mediaPage() {
   </script></body></html>`;
 }
 
-const pages = { '/bands': bandsPage, '/lazy': lazyPage, '/infinite': infinitePage, '/inner': innerScrollPage, '/table': tablePage, '/article': articlePage, '/media': mediaPage };
+function sensitivePage() {
+  const filler = (n) => Array.from({ length: n }, (_, i) => `<p>Paragraph ${i}: ordinary text, price $1,299.00 on 2026-11-27, order 12345678, version 1.66.5.</p>`).join('');
+  return `<!doctype html><html><head><title>Account details</title><style>body{margin:0;padding:20px;font:18px/1.6 sans-serif;width:900px} .big{font-size:22px}</style></head><body>
+  <h1>Account</h1>
+  <p class="big">Contact: <span id="email1">alice@example.com</span></p>
+  <p class="big">Phone: <span id="phone1">+44 20 7946 0958</span></p>
+  <p class="big">Card: <span id="card1">4111 1111 1111 1111</span> (invalid one: 4111 1111 1111 1112)</p>
+  <p class="big">IBAN: <span id="iban1">GB82 WEST 1234 5698 7654 32</span></p>
+  <p><label>Billing email <input id="input1" value="carol@example.org" style="font-size:18px;width:320px"></label></p>
+  ${filler(40)}
+  <p class="big">Manager: <span id="email2">bob.smith@corp.example</span></p>
+  ${filler(10)}
+  </body></html>`;
+}
+
+function elementPage() {
+  let bands = '';
+  for (let i = 0; i < 20; i++) { const [r, g, b] = bandColor(i); bands += `<div style="height:150px;background:rgb(${r},${g},${b})"></div>`; }
+  return `<!doctype html><html><head><title>Element page</title><style>body{margin:0;font:16px sans-serif} header{position:fixed;top:0;left:0;right:0;height:60px;background:#000;color:#fff;z-index:5}
+  .pad{height:500px;background:#eee} #target{width:600px;margin-left:100px} #card{width:300px;height:200px;margin:40px 0 0 120px;background:rgb(10,120,200)}</style></head><body>
+  <header>FIXED HEADER</header><div class="pad"><div id="card"></div></div><div id="target">${bands}</div><div class="pad"></div><div class="pad"></div></body></html>`;
+}
+
+const pages = { '/bands': bandsPage, '/lazy': lazyPage, '/infinite': infinitePage, '/inner': innerScrollPage, '/table': tablePage, '/article': articlePage, '/media': mediaPage, '/sensitive': sensitivePage, '/element': elementPage };
 
 export function startServer(port = 0) {
   const server = http.createServer((req, res) => {
@@ -99,6 +122,9 @@ export function startServer(port = 0) {
       return;
     }
     const fn = pages[u.pathname];
+    if (u.pathname === '/noclip') { // clipboard writes forbidden by policy -> exercises the editor fallback
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'permissions-policy': 'clipboard-write=()' }); res.end(bandsPage(u.searchParams)); return;
+    }
     if (fn) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fn(u.searchParams)); return; }
     if (u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Short page</title><h1>Short page</h1><p>Fits in one viewport.</p>'); return; }
     res.writeHead(404); res.end('not found');

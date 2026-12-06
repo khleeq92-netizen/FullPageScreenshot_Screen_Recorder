@@ -32,7 +32,8 @@
     "downloads",
     "offscreen",
     "tabCapture",
-    "desktopCapture"
+    "desktopCapture",
+    "clipboardWrite"
   ],
   "optional_host_permissions": [
     "<all_urls>"
@@ -45,12 +46,21 @@
       },
       "description": "Open FullPage HD Capture"
     },
-    "capture-full-page": {
+    "screenshot": {
       "suggested_key": {
         "default": "Alt+Shift+S",
         "mac": "Alt+Shift+S"
       },
-      "description": "Capture the entire page"
+      "description": "Take a screenshot (drag an area, or F = full page, W = visible, E = element)"
+    },
+    "capture-full-page": {
+      "description": "Capture the full page immediately"
+    },
+    "capture-region": {
+      "description": "Select an area of the page to capture"
+    },
+    "capture-element": {
+      "description": "Pick an element on the page to capture"
     },
     "toggle-recording": {
       "suggested_key": {

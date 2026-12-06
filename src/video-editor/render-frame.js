@@ -1,6 +1,7 @@
 // Frame renderer shared by the editor preview and the exporter (WYSIWYG).
 import { cropPx, fadeAlpha } from './project.js';
 import { webcamRect, drawWebcam } from '../webcam/webcam-layout.js';
+import { opaqueBlur } from '../image-processing/blur.js';
 
 /**
  * Draw a fully edited output frame.
@@ -104,11 +105,11 @@ export function drawOverlay(ctx, o, W, H, scratch, selected) {
         ctx.beginPath(); ctx.rect(x, y, w, hh); ctx.clip();
         ctx.imageSmoothingEnabled = false; ctx.drawImage(sc, 0, 0, tw, th, rx, ry, rw, rh);
       } else {
-        sctx.filter = `blur(${strength}px)`;
+        // opaque even at the frame edges, so the original never shows through
         sctx.drawImage(ctx.canvas, rx, ry, rw, rh, 0, 0, rw, rh);
-        sctx.filter = 'none';
+        const blurred = opaqueBlur(sc, 0, 0, rw, rh, strength);
         ctx.beginPath(); ctx.rect(x, y, w, hh); ctx.clip();
-        ctx.drawImage(sc, rx, ry);
+        ctx.drawImage(blurred, rx, ry);
       }
       break;
     }

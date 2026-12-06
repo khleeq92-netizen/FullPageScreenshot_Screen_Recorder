@@ -16,6 +16,13 @@ A Chrome extension (Manifest V3) that combines **full‑page HD screenshots** (J
   - **PDF**: a single long page, or paged A4 / Letter in portrait or landscape with margins and smart page breaks that avoid cutting through text lines. JPEG data is embedded byte‑for‑byte (DCTDecode) at full resolution.
   - **PNG**: lossless.
 
+### Productivity tools
+- **Copy to clipboard**: a **Copy** button in the editor (or <kbd>Ctrl+C</kbd>) copies the edited image. Settings → *After capture* can copy automatically, with or without opening the editor. If a page refuses clipboard access, the editor opens and copies instead.
+- **Select area**: drag a box on the page, then **Copy** (<kbd>Enter</kbd>) or **Edit** (<kbd>Shift+Enter</kbd>).
+- **Capture element**: hover to highlight, <kbd>↑</kbd>/<kbd>↓</kbd> for the parent/child element, click to pick. Elements taller than the screen are scrolled and stitched in full; fixed headers are hidden so they don't cover the element.
+- **Annotation templates**: numbered **step markers** (1, 2, 3…, renumbered automatically when one is deleted) and **presets** (red arrow, steps, highlight, callout text, pixelate, solid redaction…). Save your own style with *★ Save current style…*.
+- **Auto-redact**: while capturing, the page text is checked locally for email addresses, phone numbers, payment card numbers (Luhn checksum) and IBANs (mod-97 checksum). The editor offers **Blur all**, or Settings can blur them automatically. Only the positions are stored, never the text. Redactions stay opaque up to the image edges.
+
 ### Screen Recorder
 - **Current Chrome tab** (`chrome.tabCapture`): captures the tab's web content only. The capture size follows the tab's own aspect ratio and physical pixel size, so there are no letterbox bars and no upscaling.
 - **Entire screen / application window / any tab** through Chrome's own share picker (`chrome.desktopCapture`).
@@ -74,7 +81,7 @@ npm run package
 
 ## Usage
 
-**Screenshot:** open a page, click the toolbar icon, then **CAPTURE FULL PAGE** (or press <kbd>Alt+Shift+S</kbd>). Keep the tab visible while it scrolls. The preview opens with editing tools and JPG / PDF / PNG export.
+**Screenshot:** open a page, click the toolbar icon, then **CAPTURE FULL PAGE** (or press <kbd>Alt+Shift+S</kbd> and then <kbd>F</kbd>). Keep the tab visible while it scrolls. The preview opens with editing tools and JPG / PDF / PNG export.
 
 **Recording:** click the toolbar icon, then **RECORD SCREEN**, then choose *Current tab* or *Entire screen / window*. Set the audio, webcam and countdown, then **Start recording**.
 - Tab recordings run in the background.
@@ -89,11 +96,11 @@ They work even when the popup is closed (on macOS use <kbd>⌥ Option</kbd> + <k
 | Shortcut | Action |
 |---|---|
 | <kbd>Alt+Shift+F</kbd> | Open the FullPage HD Capture popup |
-| <kbd>Alt+Shift+S</kbd> | Capture the full page (screenshot) |
+| <kbd>Alt+Shift+S</kbd> | **Screenshot bar** on the page: drag to capture an area, or press <kbd>F</kbd> full page, <kbd>W</kbd> visible screen, <kbd>E</kbd> pick an element, <kbd>Esc</kbd> cancel |
 | <kbd>Alt+Shift+V</kbd> | Start recording the current tab; press again to stop and save |
 | <kbd>Alt+Shift+K</kbd> | Pause / resume the recording |
 
-There are also four optional actions without a default key, which you can assign at `chrome://extensions/shortcuts`: capture the visible area, record the entire screen or a window, stop recording, and draw on the page while recording. The keys are listed in the popup (**Keyboard shortcuts**) and in **Settings → Keyboard shortcuts**.
+There are also optional actions without a default key, which you can assign at `chrome://extensions/shortcuts`: capture the full page immediately, select an area, capture an element, capture the visible area, record the entire screen or a window, stop recording, and draw on the page while recording. The keys are listed in the popup (**Keyboard shortcuts**) and in **Settings → Keyboard shortcuts**.
 
 Chrome allows an extension at most four default shortcuts and silently skips keys it reserves, such as <kbd>Alt+Shift+P</kbd> and <kbd>Alt+Shift+R</kbd>, so these four were checked to be accepted.
 

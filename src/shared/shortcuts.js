@@ -1,7 +1,7 @@
 // Keyboard shortcuts panel: shows the keys currently assigned in Chrome (users can change them).
 import { h } from './ui.js';
 
-const ORDER = ['_execute_action', 'capture-full-page', 'capture-visible', 'toggle-recording', 'record-screen', 'toggle-recording-pause', 'stop-recording', 'toggle-annotation'];
+const ORDER = ['_execute_action', 'screenshot', 'capture-full-page', 'capture-region', 'capture-element', 'capture-visible', 'toggle-recording', 'record-screen', 'toggle-recording-pause', 'stop-recording', 'toggle-annotation'];
 
 export async function getShortcuts() {
   const all = await chrome.commands.getAll();

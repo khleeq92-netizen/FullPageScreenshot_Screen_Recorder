@@ -3,7 +3,9 @@
 // when the popup closes; this worker only holds small state (in chrome.storage.session).
 import { getSettings } from '../shared/settings.js';
 import { captureFullPage, captureVisible, CaptureError, restrictionReason } from '../screenshot/capture-controller.js';
-import { listChunkSets } from '../storage/db.js';
+import { listChunkSets, getProject, putProject } from '../storage/db.js';
+import { renderItemPng, copyViaTab, CopyError } from '../screenshot/clipboard-copy.js';
+import { addRedactions } from '../redaction/apply.js';
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers
@@ -35,8 +37,66 @@ async function activeTab() {
 // Screenshot capture
 // ---------------------------------------------------------------------------------------------
 let capture = null; // {tabId, cancelled}
+const selections = new Map(); // tabId -> resolve(result) for the area/element selector
 
-async function startCapture({ mode = 'full', tabId = null, openEditor = true } = {}) {
+/** Show the in-page selector and wait for the user's choice. */
+async function selectOnPage(tab, mode) {
+  const reason = restrictionReason(tab.url);
+  if (reason) throw new CaptureError(reason, 'restricted');
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ['region-selector.js'] });
+  } catch {
+    throw new CaptureError('Chrome does not allow extensions to access this page, so an area or element cannot be selected here.', 'restricted');
+  }
+  const result = new Promise((resolve) => { selections.get(tab.id)?.({ action: 'cancel' }); selections.set(tab.id, resolve); });
+  await chrome.tabs.sendMessage(tab.id, { type: 'select:start', mode });
+  return result;
+}
+
+/** What to do after a capture: from the selector's button, or the "After capture" setting. */
+function wantedActions(settings, selected) {
+  if (selected === 'copy') return { copy: true, edit: false };
+  if (selected === 'edit') return { copy: false, edit: true };
+  const a = settings.afterCapture || 'editor';
+  return { copy: a === 'copy' || a === 'copy-editor', edit: a === 'editor' || a === 'copy-editor' };
+}
+
+async function flashBadge(text, color) {
+  await setBadge(text, color);
+  setTimeout(async () => { const r = await getSession('recState'); if (!r?.active && !capture) setBadge('', null); }, 2000);
+}
+
+/** Auto-redaction, clipboard copy and opening the editor after a capture. */
+async function afterCapture(item, tab, settings, { selected, openEditor }) {
+  if (settings.autoRedact && item.sensitive?.length) {
+    const doc = (await getProject(item.id)) || { annotations: [], crop: null, rotation: 0 };
+    addRedactions(doc, item.sensitive, { style: settings.redactStyle, scale: item.scale });
+    await putProject(item.id, doc);
+  }
+  const want = wantedActions(settings, selected);
+  let copied = null;
+  if (want.copy) {
+    try {
+      const png = await renderItemPng(item);
+      copied = await copyViaTab(tab.id, png);
+    } catch (e) {
+      copied = { ok: false, error: e.message, tooLarge: e instanceof CopyError };
+    }
+    if (copied.ok) await flashBadge('✓', '#16a34a');
+  }
+  // If copying from the page failed (page not focused, restricted page, …) the editor copies on open.
+  const fallback = want.copy && !copied?.ok;
+  if ((want.edit && openEditor !== false) || fallback) {
+    await openPage(`screenshot.html?id=${encodeURIComponent(item.id)}${fallback && !copied?.tooLarge ? '&copy=1' : ''}${copied?.tooLarge ? '&toolarge=1' : ''}`);
+  }
+  return copied;
+}
+
+/**
+ * Capture a tab.
+ * @param {{mode?:'full'|'visible'|'region'|'element', tabId?:number, openEditor?:boolean, region?:object}} opts
+ */
+async function startCapture({ mode = 'full', tabId = null, openEditor = true, region = null, action = null } = {}) {
   if (capture) throw new Error('A capture is already in progress.');
   let tab = tabId ? await chrome.tabs.get(tabId) : await activeTab();
   if (!tab) throw new Error('No tab to capture.');
@@ -47,6 +107,14 @@ async function startCapture({ mode = 'full', tabId = null, openEditor = true } =
     await new Promise((r) => setTimeout(r, 400));
   }
   const settings = await getSettings();
+  let selected = action;
+  if ((mode === 'region' && !region) || mode === 'element' || mode === 'menu') {
+    const sel = await selectOnPage(tab, mode === 'menu' ? 'region' : mode);
+    if (!sel || sel.action === 'cancel') return null;
+    selected = action || (sel.action === 'auto' ? null : sel.action);
+    mode = sel.mode;
+    region = sel.rect || null;
+  }
   capture = { tabId: tab.id, cancelled: false, mode };
   const state = { active: true, mode, tabId: tab.id, title: tab.title, phase: 'starting', progress: 0, startedAt: Date.now() };
   await setSession({ captureState: state });
@@ -61,14 +129,15 @@ async function startCapture({ mode = 'full', tabId = null, openEditor = true } =
   };
 
   try {
-    const item = mode === 'visible'
-      ? await captureVisible(tab, settings, { onProgress })
-      : await captureFullPage(tab, settings, { onProgress, isCancelled: () => capture?.cancelled });
-    const done = { active: false, mode, phase: 'done', progress: 1, itemId: item.id, finishedAt: Date.now() };
+    let item;
+    if (mode === 'visible' || mode === 'region') item = await captureVisible(tab, settings, { onProgress, region: mode === 'region' ? region : null });
+    else item = await captureFullPage(tab, settings, { onProgress, isCancelled: () => capture?.cancelled, clip: mode === 'element' });
+    capture = null;
+    const copied = await afterCapture(item, tab, settings, { selected, openEditor: openEditor && settings.openEditorAfterCapture !== false });
+    const done = { active: false, mode, phase: 'done', progress: 1, itemId: item.id, copied: !!copied?.ok, finishedAt: Date.now() };
     await setSession({ captureState: done });
-    broadcast({ type: 'capture:done', itemId: item.id, item });
-    if (openEditor && settings.openEditorAfterCapture !== false) await openPage(`screenshot.html?id=${encodeURIComponent(item.id)}`);
-    return item;
+    broadcast({ type: 'capture:done', itemId: item.id, item, copied });
+    return { ...item, copied };
   } catch (e) {
     const cancelled = e instanceof CaptureError && e.code === 'cancelled';
     const err = { active: false, mode, phase: cancelled ? 'cancelled' : 'error', error: e.message, code: e.code || 'error', finishedAt: Date.now() };
@@ -79,7 +148,7 @@ async function startCapture({ mode = 'full', tabId = null, openEditor = true } =
   } finally {
     capture = null;
     const r = await getSession('recState');
-    if (!r?.active) await setBadge('', null);
+    if (!r?.active && !(await chrome.action.getBadgeText({})).includes('✓')) await setBadge('', null);
   }
 }
 
@@ -293,7 +362,13 @@ async function recorderCommand(type, extra = {}) {
 // ---------------------------------------------------------------------------------------------
 const handlers = {
   'capture:start': (m) => { startCapture(m).catch(() => {}); return { ok: true }; },
-  'capture:start-wait': (m) => startCapture(m).then((item) => ({ ok: true, itemId: item?.id })),
+  'capture:start-wait': (m) => startCapture(m).then((item) => ({ ok: true, itemId: item?.id, copied: item?.copied || null })),
+  'select:result': async (m, sender) => {
+    const tabId = sender.tab?.id;
+    const resolve = selections.get(tabId);
+    if (resolve) { selections.delete(tabId); resolve(m); }
+    return { ok: true };
+  },
   'capture:cancel': async () => {
     if (capture) {
       capture.cancelled = true;
@@ -351,8 +426,15 @@ async function shortcutError(message) {
 chrome.commands.onCommand.addListener(async (command, tab) => {
   try {
     const st = await getSession('recState');
-    if (command === 'capture-full-page') await startCapture({ mode: 'full', tabId: tab?.id });
+    if (command === 'screenshot') {
+      // One shortcut for every screenshot: the on-page bar (drag = area, F = full page, W = visible, E = element).
+      // Pages that cannot show the bar (chrome://, Web Store) fall back to a visible-area capture where allowed.
+      try { await startCapture({ mode: 'menu', tabId: tab?.id }); }
+      catch (e) { if (e instanceof CaptureError && e.code === 'restricted' && tab && !/^(chrome|edge|about|devtools|chrome-extension):/i.test(tab.url || '')) await startCapture({ mode: 'visible', tabId: tab.id }); else throw e; }
+    } else if (command === 'capture-full-page') await startCapture({ mode: 'full', tabId: tab?.id });
     else if (command === 'capture-visible') await startCapture({ mode: 'visible', tabId: tab?.id });
+    else if (command === 'capture-region') await startCapture({ mode: 'region', tabId: tab?.id });
+    else if (command === 'capture-element') await startCapture({ mode: 'element', tabId: tab?.id });
     else if (command === 'toggle-recording') {
       if (st?.active) await recorderCommand('rec:stop');
       else {

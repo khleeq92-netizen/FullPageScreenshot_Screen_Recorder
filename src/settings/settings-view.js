@@ -41,8 +41,18 @@ export async function renderSettings({ view, head }) {
     row('Scroll delay (ms)', num('scrollDelay', 0, 5000, 50), 'Wait after each scroll before capturing.'),
     row('Lazy-load step delay (ms)', num('lazyLoadDelay', 50, 3000, 50)),
     row('Sticky elements', sel('stickyMode', [['minimize', 'Minimise repeated sticky/fixed elements'], ['normal', 'Leave as displayed']])),
-    row('Maximum capture height (CSS px)', num('maxCaptureHeight', 1000, 500000, 1000), 'Stops infinite-scroll pages.')),
+    row('Maximum capture height (CSS px)', num('maxCaptureHeight', 1000, 500000, 1000), 'Stops infinite-scroll pages.'),
+    row('After capture', sel('afterCapture', [['editor', 'Open the editor'], ['copy-editor', 'Copy to clipboard and open the editor'], ['copy', 'Copy to clipboard only (no editor)']]), 'Area and element captures ask each time (Copy / Edit).')),
   h('div', { class: 'row wrap', style: { gap: '18px', marginTop: '10px' } }, chk('lazyLoadPrep', 'Lazy-load preparation (pre-scroll)'), chk('hideScrollbars', 'Hide scrollbars'), chk('captureHorizontal', 'Capture horizontal overflow'), chk('openEditorAfterCapture', 'Open preview after capture')),
+  h('h3', { style: { marginTop: '14px' } }, 'Sensitive data (auto-redact)'),
+  h('div', { class: 'small muted', style: { marginBottom: '8px' } }, 'While capturing, the page text is checked locally for the selected kinds of data. Card numbers and IBANs must pass their checksums. Nothing is stored except where each item is, so it can be blurred.'),
+  h('div', { class: 'row wrap', style: { gap: '18px' } }, chk('redactScan', 'Detect sensitive data'), chk('autoRedact', 'Blur detected items automatically'),
+    ...[['email', 'Email addresses'], ['phone', 'Phone numbers'], ['card', 'Card numbers'], ['iban', 'IBANs']].map(([t, label]) => {
+      const c = h('input', { type: 'checkbox', id: `set-redact-${t}`, checked: (s.redactTypes || []).includes(t) });
+      c.addEventListener('change', async () => { const set = new Set(s.redactTypes || []); if (c.checked) set.add(t); else set.delete(t); await save('redactTypes', [...set]); });
+      return h('label', { class: 'check' }, c, label);
+    })),
+  h('div', { class: 'form-grid', style: { marginTop: '8px' } }, row('Redaction style', sel('redactStyle', [['blur', 'Blur'], ['pixelate', 'Pixelate'], ['solid', 'Solid box']]))),
   h('div', { class: 'notice small', style: { marginTop: '10px' } }, 'Resolution is always preserved: captures are stored losslessly at the device pixel ratio. Pages taller than browser canvas limits are stored and exported in full-resolution segments — never silently downscaled.'),
   h('h3', { style: { marginTop: '14px' } }, 'PDF'), h('div', { class: 'form-grid' },
     row('Default PDF layout', sel('pdfLayout', [['single', 'Single long page'], ['paged', 'Standard pages']])),

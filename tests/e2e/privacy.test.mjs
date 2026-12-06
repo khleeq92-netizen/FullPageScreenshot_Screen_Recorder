@@ -19,7 +19,7 @@ export const tests = [
     assert.equal(m.host_permissions, undefined, 'no always-on host permissions');
     assert.equal(m.content_scripts, undefined, 'nothing is injected automatically');
     assert.deepEqual(m.optional_host_permissions, ['<all_urls>']);
-    assert.deepEqual([...m.permissions].sort(), ['activeTab', 'desktopCapture', 'downloads', 'offscreen', 'scripting', 'storage', 'tabCapture', 'unlimitedStorage'].sort());
+    assert.deepEqual([...m.permissions].sort(), ['activeTab', 'clipboardWrite', 'desktopCapture', 'downloads', 'offscreen', 'scripting', 'storage', 'tabCapture', 'unlimitedStorage'].sort());
     assert.match(m.content_security_policy.extension_pages, /script-src 'self'/);
     assert.doesNotMatch(m.content_security_policy.extension_pages, /https?:/);
   }],
@@ -125,9 +125,9 @@ export const tests = [
   ['keyboard shortcuts: all four default keys are actually assigned by Chrome', async (env) => {
     const cmds = Object.fromEntries((await env.ctrl.evaluate(() => chrome.commands.getAll())).map((c) => [c.name, c.shortcut]));
     assert.deepEqual(
-      { open: cmds._execute_action, capture: cmds['capture-full-page'], record: cmds['toggle-recording'], pause: cmds['toggle-recording-pause'] },
+      { open: cmds._execute_action, capture: cmds.screenshot, record: cmds['toggle-recording'], pause: cmds['toggle-recording-pause'] },
       { open: 'Alt+Shift+F', capture: 'Alt+Shift+S', record: 'Alt+Shift+V', pause: 'Alt+Shift+K' },
     );
-    for (const n of ['capture-visible', 'record-screen', 'stop-recording', 'toggle-annotation']) assert.ok(n in cmds, `${n} is available to assign`);
+    for (const n of ['capture-full-page', 'capture-region', 'capture-element', 'capture-visible', 'record-screen', 'stop-recording', 'toggle-annotation']) assert.ok(n in cmds, `${n} is available to assign`);
   }],
 ];

@@ -1,8 +1,11 @@
 // Page agent – injected into the target tab (classic script) by the capture controller.
 // It measures the page, drives scrolling, neutralises sticky/fixed elements and restores
 // the page exactly as it was afterwards. All methods return structured-cloneable values.
+import { findSensitive } from '../redaction/detect.js';
+
 (() => {
-  if (window.__fphdAgent) return;
+  // Re-injection after an extension update replaces an outdated agent.
+  if (window.__fphdAgent?.version === 2) return;
 
   const STYLE_ID = '__fphd_capture_style__';
   const state = {
@@ -87,6 +90,20 @@
     };
   }
 
+  /** Convert a viewport rect into the scrolling target's content coordinates. */
+  function toContent(r) {
+    if (state.isDocument || !state.target) return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
+    const t = state.target; const tr = t.getBoundingClientRect();
+    return { x: r.left - tr.left - t.clientLeft + t.scrollLeft, y: r.top - tr.top - t.clientTop + t.scrollTop, w: r.width, h: r.height };
+  }
+
+  function isInFixedLayer(el) {
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      if (getComputedStyle(e).position === 'fixed') return true;
+    }
+    return false;
+  }
+
   function scrollToRaw(x, y) {
     if (state.isDocument) window.scrollTo({ left: x, top: y, behavior: 'instant' });
     else { state.target.scrollLeft = x; state.target.scrollTop = y; }
@@ -134,7 +151,7 @@
     if (state.stickyMode !== 'minimize') return;
     for (const { el, anchor } of state.fixedEls) {
       // first frame: keep headers (top anchored); last frame: keep footers/bars (bottom anchored); otherwise hide.
-      const show = role === 'only' || (role === 'first' && anchor === 'top') || (role === 'last' && anchor === 'bottom');
+      const show = role !== 'hide-all' && (role === 'only' || (role === 'first' && anchor === 'top') || (role === 'last' && anchor === 'bottom'));
       remember(el);
       el.style.setProperty('transition', 'none', 'important');
       if (show) {
@@ -195,8 +212,30 @@
       scrollToRaw(0, 0);
       scanFixed();
       const m = metrics();
+      // Element capture: the element is marked by the selector overlay.
+      let clip = null; let clipVisibleOnly = false; let clipViewport = null;
+      if (opts.clip) {
+        const el = document.querySelector('[data-fphd-target]');
+        if (el) {
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+          const r = el.getBoundingClientRect();
+          clipViewport = { x: r.left, y: r.top, w: r.width, h: r.height };
+          const inTarget = state.isDocument || state.target.contains(el);
+          if (!inTarget || isInFixedLayer(el)) {
+            // Fixed-position elements (or ones outside the scroller) move with the viewport: capture them as shown.
+            clipVisibleOnly = true;
+            return { ...metrics(), clip: null, clipVisibleOnly, clipViewport, url: location.href, title: document.title };
+          } else {
+            clip = toContent(r);
+            const maxW = state.isDocument ? m.totalWidth : state.target.scrollWidth;
+            clip.x = Math.max(0, clip.x); clip.y = Math.max(0, clip.y);
+            clip.w = Math.max(1, Math.min(clip.w, maxW - clip.x)); clip.h = Math.max(1, clip.h);
+          }
+          scrollToRaw(0, 0);
+        }
+      }
       return {
-        ...m,
+        ...m, clip, clipVisibleOnly, clipViewport,
         url: location.href, title: document.title,
         innerScroller: innerInfo,
         hasCrossOriginFrames: [...document.querySelectorAll('iframe')].some((f) => { try { return !f.contentDocument; } catch { return true; } }),
@@ -249,6 +288,7 @@
       }
       state.modified.clear();
       state.fixedEls = [];
+      document.querySelectorAll('[data-fphd-target]').forEach((e) => e.removeAttribute('data-fphd-target'));
       if (state.styleEl) state.styleEl.remove();
       state.styleEl = null;
       if (state.escHandler) removeEventListener('keydown', state.escHandler, true);
@@ -259,10 +299,51 @@
       return true;
     },
 
+    /**
+     * Locate sensitive text (emails, phone numbers, card numbers, IBANs) inside a region.
+     * region: {x, y, w, h} in content coordinates, or viewport coordinates when `viewport` is true.
+     * Returns rects relative to the region's top-left corner (CSS px). The text itself is not returned.
+     */
+    scan({ region, viewport = false, types } = {}) {
+      const out = [];
+      const t0 = performance.now();
+      const conv = (r) => (viewport ? { x: r.left, y: r.top, w: r.width, h: r.height } : toContent(r));
+      const push = (type, vr) => {
+        if (vr.width < 1 || vr.height < 1) return;
+        const c = conv(vr);
+        const x0 = Math.max(c.x, region.x); const y0 = Math.max(c.y, region.y);
+        const x1 = Math.min(c.x + c.w, region.x + region.w); const y1 = Math.min(c.y + c.h, region.y + region.h);
+        if (x1 <= x0 || y1 <= y0) return;
+        out.push({ type, x: x0 - region.x, y: y0 - region.y, w: x1 - x0, h: y1 - y0 });
+      };
+      const visible = (el) => { if (!el) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05; };
+      const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.data.length < 5 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA)$/.test(n.parentNode?.nodeName || '') || n.parentElement?.closest('#__fphd_root__, #__fphd_select__') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      const range = document.createRange();
+      let node;
+      while ((node = walker.nextNode()) && out.length < 1000 && performance.now() - t0 < 2500) {
+        const found = findSensitive(node.data, types);
+        if (!found.length || !visible(node.parentElement)) continue;
+        for (const f of found) {
+          range.setStart(node, f.index); range.setEnd(node, f.index + f.length);
+          for (const r of range.getClientRects()) push(f.type, r);
+        }
+      }
+      // Form fields: the value's exact glyph positions are unknown, so the field's content box is used.
+      for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=password]), textarea')) {
+        if (!el.value || !visible(el)) continue;
+        const found = findSensitive(el.value, types);
+        if (found.length) push(found[0].type, el.getBoundingClientRect());
+      }
+      return out;
+    },
+
     visibleInfo() {
       return { viewportWidth: innerWidth, viewportHeight: innerHeight, dpr: devicePixelRatio, url: location.href, title: document.title, scrollX, scrollY };
     },
   };
 
+  agent.version = 2;
   window.__fphdAgent = agent;
 })();

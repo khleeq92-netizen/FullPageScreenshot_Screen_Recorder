@@ -26,6 +26,7 @@ const entryPoints = {
   'video-editor': 'src/video-editor/video-editor-page.js',
   'page-agent': 'src/screenshot/page-agent.js',
   'recording-overlay': 'src/overlay/recording-overlay.js',
+  'region-selector': 'src/overlay/region-selector.js',
   'export-worker': 'src/image-processing/export-worker.js',
   'video-export-worker': 'src/video-export/export-worker.js',
   'recorder-window': 'src/screen-recorder/recorder-window.js',
@@ -46,11 +47,12 @@ const options = {
 // Content scripts are injected with chrome.scripting.executeScript({files}) and must be classic scripts.
 const contentOptions = {
   ...options,
-  entryPoints: { 'page-agent': entryPoints['page-agent'], 'recording-overlay': entryPoints['recording-overlay'] },
+  entryPoints: { 'page-agent': entryPoints['page-agent'], 'recording-overlay': entryPoints['recording-overlay'], 'region-selector': entryPoints['region-selector'] },
   format: 'iife',
 };
 delete entryPoints['page-agent'];
 delete entryPoints['recording-overlay'];
+delete entryPoints['region-selector'];
 
 if (watch) {
   const a = await esbuild.context(options); const b = await esbuild.context(contentOptions);
