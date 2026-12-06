@@ -139,7 +139,7 @@ export const tests = [
   }],
 
   ['"Copy to clipboard only" after a full-page capture (no editor opened)', async (env, url) => {
-    await setSettings(env, { afterCapture: 'copy' });
+    await setSettings(env, { autoCopy: true, autoDownload: false, openEditorAfterCapture: false });
     const { page, tabId } = await openFixture(env, url, '/bands?n=12&copy');
     const pagesBefore = env.context.pages().length;
     const r = await sendMsg(env.ctrl, { type: 'capture:start-wait', mode: 'full', tabId });
@@ -148,7 +148,7 @@ export const tests = [
     assert.equal(clip.width, 2560); assert.equal(clip.height, 2400);
     assert.ok(close(clip.px[0], bandColor(11)));
     assert.equal(env.context.pages().length, pagesBefore, 'no editor tab was opened');
-    await setSettings(env, { afterCapture: 'editor' });
+    await setSettings(env, { autoCopy: false, autoDownload: false });
     await page.close();
   }],
 
@@ -236,7 +236,7 @@ print(im.getpixel((100 - r + 6, 100)), im.getpixel((100, 100)))`, file);
   }],
 
   ['auto-redact + copy: copied image has the card number and email blurred', async (env, url) => {
-    await setSettings(env, { autoRedact: true, afterCapture: 'copy', redactStyle: 'blur' });
+    await setSettings(env, { autoRedact: true, autoCopy: true, autoDownload: false, redactStyle: 'blur' });
     const { page, tabId } = await openFixture(env, url, '/sensitive?auto');
     const r = await sendMsg(env.ctrl, { type: 'capture:start-wait', mode: 'visible', tabId });
     assert.equal(r.copied?.ok, true, JSON.stringify(r.copied));
@@ -253,12 +253,12 @@ print(im.getpixel((100 - r + 6, 100)), im.getpixel((100, 100)))`, file);
     }, { id: r.itemId, h: IDB_HELPERS, rect: { x: card.x + 4, y: card.y + 4, w: card.w - 8, h: card.h - 8 } });
     assert.ok(origStd > 40 && blurredStd < origStd / 3, `card region contrast: original ${origStd.toFixed(1)}, copied ${blurredStd.toFixed(1)}`);
     console.log(`      card-number contrast: original ${origStd.toFixed(1)} → redacted ${blurredStd.toFixed(1)}`);
-    await setSettings(env, { autoRedact: false, afterCapture: 'editor' });
+    await setSettings(env, { autoRedact: false, autoCopy: false });
     await page.close();
   }],
 
   ['clipboard fallback: when the page cannot copy, the editor opens and copies instead', async (env, url) => {
-    await setSettings(env, { afterCapture: 'copy' });
+    await setSettings(env, { autoCopy: true, autoDownload: false, openEditorAfterCapture: false });
     const { page, tabId } = await openFixture(env, url, '/noclip?n=6');
     const opened = env.context.waitForEvent('page', { predicate: (p) => p.url().includes('screenshot.html'), timeout: 20000 });
     const r = await sendMsg(env.ctrl, { type: 'capture:start-wait', mode: 'visible', tabId });
@@ -270,7 +270,7 @@ print(im.getpixel((100 - r + 6, 100)), im.getpixel((100, 100)))`, file);
     const item = await getItem(env, r.itemId);
     const clip = await readClipboard(page);
     assert.equal(clip.width, item.width); assert.equal(clip.height, item.height);
-    await setSettings(env, { afterCapture: 'editor' });
+    await setSettings(env, { autoCopy: false, autoDownload: false });
     await ed.close(); await page.close();
   }],
 
@@ -309,5 +309,27 @@ print(im.getpixel((100 - r + 6, 100)), im.getpixel((100, 100)))`, file);
       assert.ok(std < 8, `${s.type} still readable (contrast ${std.toFixed(1)})`);
     }
     await ed.close(); await page.close();
+  }],
+
+  ['default after Capture Full Page: downloads the JPG in the background AND copies it (no editor)', async (env, url) => {
+    // the extension's own defaults (fresh install)
+    await env.ctrl.evaluate(() => chrome.storage.local.remove('settings'));
+    const { page, tabId } = await openFixture(env, url, '/bands?n=15&autodl');
+    const pagesBefore = env.context.pages().length;
+    const beforeId = await env.ctrl.evaluate(() => new Promise((r) => chrome.downloads.search({}, (d) => r(Math.max(0, ...d.map((x) => x.id))))));
+    const r = await sendMsg(env.ctrl, { type: 'capture:start-wait', mode: 'full', tabId });
+    assert.equal(r.downloaded?.ok, true, JSON.stringify(r.downloaded));
+    assert.equal(r.downloaded.format, 'jpg');
+    assert.equal(r.copied?.ok, true, JSON.stringify(r.copied));
+    assert.equal(await page.evaluate(() => document.body.innerText.includes('Saved to Downloads (JPG) and copied to clipboard')), true, 'confirmation shown on the page');
+    const [file] = await completedDownloads(env.ctrl, beforeId, 1);
+    const dims = py('import sys; from PIL import Image; im = Image.open(sys.argv[1]); print(im.format, im.size[0], im.size[1])', file);
+    assert.equal(dims, 'JPEG 2560 3000');
+    const clip = await readClipboard(page, [[400, 2 * 1450]]);
+    assert.equal(clip.width, 2560); assert.equal(clip.height, 3000);
+    assert.ok(close(clip.px[0], bandColor(14)));
+    assert.equal(env.context.pages().length, pagesBefore, 'no editor tab opened');
+    await setSettings(env, { autoDownload: false, autoCopy: false, openEditorAfterCapture: false });
+    await page.close();
   }],
 ];

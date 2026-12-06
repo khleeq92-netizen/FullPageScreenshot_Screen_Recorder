@@ -15,8 +15,11 @@ export const DEFAULT_SETTINGS = {
   pdfOrientation: 'portrait',     // 'portrait' | 'landscape'
   pdfMarginMm: 10,
   pdfSmartBreaks: true,           // avoid cutting through text lines on page breaks
-  openEditorAfterCapture: true,
-  afterCapture: 'editor',         // 'editor' | 'copy-editor' | 'copy'
+  // After a screenshot (toolbar "Capture Full Page", Alt+Shift+S, …) – each can be switched on/off:
+  autoDownload: true,             // save the image to Downloads automatically
+  autoDownloadFormat: 'jpg',      // 'jpg' | 'png' | 'pdf'
+  autoCopy: true,                 // copy the image to the clipboard
+  openEditorAfterCapture: false,  // open the preview/editor tab
   redactScan: true,               // detect sensitive text (emails, phones, cards, IBANs) when capturing
   redactTypes: ['email', 'phone', 'card', 'iban'],
   autoRedact: false,              // blur detected items automatically
@@ -70,6 +73,14 @@ export const DEFAULT_SETTINGS = {
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
+  if (settings && !('autoDownload' in settings)) {
+    // Settings saved by version 1.0 (before automatic download/copy): switch to the new defaults.
+    const { afterCapture, ...rest } = settings;
+    void afterCapture;
+    const migrated = { ...rest, autoDownload: true, autoCopy: true, openEditorAfterCapture: false };
+    await chrome.storage.local.set({ settings: migrated });
+    return { ...DEFAULT_SETTINGS, ...migrated };
+  }
   return { ...DEFAULT_SETTINGS, ...(settings || {}) };
 }
 

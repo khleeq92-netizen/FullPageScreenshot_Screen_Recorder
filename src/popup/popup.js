@@ -96,7 +96,7 @@ async function startCapture(mode) {
     await send('capture:start', { mode, tabId: tab?.id });
     // Area/element selection happens on the page, and clipboard copies need the page to have focus:
     // close the popup so the page gets mouse and keyboard input.
-    if (mode === 'region' || mode === 'element' || (s.afterCapture || '').startsWith('copy')) window.close();
+    if (mode === 'region' || mode === 'element' || s.autoCopy) window.close();
     else if (mode === 'visible') toast('Capturing…');
   } catch (e) { toast(e.message, 'error'); }
 }

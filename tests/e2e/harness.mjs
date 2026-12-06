@@ -12,6 +12,8 @@ export function extensionIdFor(dir) {
   return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
 }
 
+export const TEST_BASELINE = { autoDownload: false, autoCopy: false, openEditorAfterCapture: false };
+
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 
 export async function launch({ ext = path.join(ROOT, 'dist-test'), dpr = 2, extraArgs = [], dropFake = false } = {}) {
@@ -43,6 +45,8 @@ export async function launch({ ext = path.join(ROOT, 'dist-test'), dpr = 2, extr
   for (const p of context.pages()) if (p.url().includes('app.html')) await p.close().catch(() => {});
   const ctrl = await context.newPage();
   await ctrl.goto(`chrome-extension://${extId}/app.html#history`);
+  // Tests start without automatic download/copy/editor; tests of those features switch them on.
+  await ctrl.evaluate((b) => chrome.storage.local.set({ settings: b }), TEST_BASELINE).catch(() => {});
   return { context, sw, extId, ctrl, downloads, userDir, extUrl: (p) => `chrome-extension://${extId}/${p}` };
 }
 

@@ -4,7 +4,8 @@
 import { getSettings } from '../shared/settings.js';
 import { captureFullPage, captureVisible, CaptureError, restrictionReason } from '../screenshot/capture-controller.js';
 import { listChunkSets, getProject, putProject } from '../storage/db.js';
-import { renderItemPng, copyViaTab, CopyError } from '../screenshot/clipboard-copy.js';
+import { renderItemPng, copyViaTab, CopyError, pageToast } from '../screenshot/clipboard-copy.js';
+import { autoDownload } from '../screenshot/auto-download.js';
 import { addRedactions } from '../redaction/apply.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -55,10 +56,9 @@ async function selectOnPage(tab, mode) {
 
 /** What to do after a capture: from the selector's button, or the "After capture" setting. */
 function wantedActions(settings, selected) {
-  if (selected === 'copy') return { copy: true, edit: false };
-  if (selected === 'edit') return { copy: false, edit: true };
-  const a = settings.afterCapture || 'editor';
-  return { copy: a === 'copy' || a === 'copy-editor', edit: a === 'editor' || a === 'copy-editor' };
+  if (selected === 'copy') return { copy: true, edit: false, download: false };
+  if (selected === 'edit') return { copy: false, edit: true, download: false };
+  return { copy: !!settings.autoCopy, edit: settings.openEditorAfterCapture !== false, download: !!settings.autoDownload };
 }
 
 async function flashBadge(text, color) {
@@ -74,22 +74,31 @@ async function afterCapture(item, tab, settings, { selected, openEditor }) {
     await putProject(item.id, doc);
   }
   const want = wantedActions(settings, selected);
+  // Copy first: Chrome only allows it while the page still has focus.
   let copied = null;
   if (want.copy) {
     try {
       const png = await renderItemPng(item);
-      copied = await copyViaTab(tab.id, png);
+      copied = await copyViaTab(tab.id, png, { toast: want.download ? null : '✓ Copied to clipboard' });
     } catch (e) {
       copied = { ok: false, error: e.message, tooLarge: e instanceof CopyError };
     }
-    if (copied.ok) await flashBadge('✓', '#16a34a');
   }
+  let downloaded = null;
+  if (want.download) {
+    downloaded = await autoDownload(item, settings);
+    const what = downloaded.ok ? `✓ Saved to Downloads (${downloaded.format.toUpperCase()}${downloaded.parts > 1 ? `, ${downloaded.parts} parts` : ''})` : `Download failed: ${downloaded.error}`;
+    const clip = !want.copy ? '' : copied?.ok ? ' and copied to clipboard' : copied?.tooLarge ? ' · too large to copy to the clipboard' : '';
+    await pageToast(tab.id, `${what}${clip}`, !downloaded.ok);
+  }
+  if (copied?.ok || downloaded?.ok) await flashBadge('✓', '#16a34a');
+  else if ((want.copy && copied && !copied.tooLarge) || (want.download && !downloaded?.ok)) await flashBadge('!', '#dc2626');
   // If copying from the page failed (page not focused, restricted page, …) the editor copies on open.
-  const fallback = want.copy && !copied?.ok;
-  if ((want.edit && openEditor !== false) || fallback) {
-    await openPage(`screenshot.html?id=${encodeURIComponent(item.id)}${fallback && !copied?.tooLarge ? '&copy=1' : ''}${copied?.tooLarge ? '&toolarge=1' : ''}`);
+  const fallback = want.copy && !copied?.ok && !copied?.tooLarge;
+  if ((want.edit && openEditor !== false) || fallback || (want.download && !downloaded?.ok)) {
+    await openPage(`screenshot.html?id=${encodeURIComponent(item.id)}${fallback ? '&copy=1' : ''}${copied?.tooLarge && !want.download ? '&toolarge=1' : ''}`);
   }
-  return copied;
+  return { copied, downloaded };
 }
 
 /**
@@ -133,11 +142,11 @@ async function startCapture({ mode = 'full', tabId = null, openEditor = true, re
     if (mode === 'visible' || mode === 'region') item = await captureVisible(tab, settings, { onProgress, region: mode === 'region' ? region : null });
     else item = await captureFullPage(tab, settings, { onProgress, isCancelled: () => capture?.cancelled, clip: mode === 'element' });
     capture = null;
-    const copied = await afterCapture(item, tab, settings, { selected, openEditor: openEditor && settings.openEditorAfterCapture !== false });
-    const done = { active: false, mode, phase: 'done', progress: 1, itemId: item.id, copied: !!copied?.ok, finishedAt: Date.now() };
+    const { copied, downloaded } = await afterCapture(item, tab, settings, { selected, openEditor });
+    const done = { active: false, mode, phase: 'done', progress: 1, itemId: item.id, copied: !!copied?.ok, downloaded: !!downloaded?.ok, finishedAt: Date.now() };
     await setSession({ captureState: done });
-    broadcast({ type: 'capture:done', itemId: item.id, item, copied });
-    return { ...item, copied };
+    broadcast({ type: 'capture:done', itemId: item.id, item, copied, downloaded });
+    return { ...item, copied, downloaded };
   } catch (e) {
     const cancelled = e instanceof CaptureError && e.code === 'cancelled';
     const err = { active: false, mode, phase: cancelled ? 'cancelled' : 'error', error: e.message, code: e.code || 'error', finishedAt: Date.now() };
@@ -362,7 +371,7 @@ async function recorderCommand(type, extra = {}) {
 // ---------------------------------------------------------------------------------------------
 const handlers = {
   'capture:start': (m) => { startCapture(m).catch(() => {}); return { ok: true }; },
-  'capture:start-wait': (m) => startCapture(m).then((item) => ({ ok: true, itemId: item?.id, copied: item?.copied || null })),
+  'capture:start-wait': (m) => startCapture(m).then((item) => ({ ok: true, itemId: item?.id, copied: item?.copied || null, downloaded: item?.downloaded || null })),
   'select:result': async (m, sender) => {
     const tabId = sender.tab?.id;
     const resolve = selections.get(tabId);

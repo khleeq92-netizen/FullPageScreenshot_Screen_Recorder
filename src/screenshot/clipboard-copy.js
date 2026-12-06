@@ -38,29 +38,47 @@ async function toDataUrl(blob) {
 }
 
 /** Try to write the PNG to the clipboard from the (focused) tab. Returns {ok, error}. */
-export async function copyViaTab(tabId, blob) {
+export async function copyViaTab(tabId, blob, { toast = '✓ Copied to clipboard' } = {}) {
   if (blob.size > MAX_INLINE_BYTES) return { ok: false, error: 'too large to transfer' };
   const dataUrl = await toDataUrl(blob);
   try {
     const [res] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
-      func: async (url) => {
+      func: async (url, toastText) => {
         try {
           const b = await (await fetch(url)).blob();
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
+          if (!toastText) return { ok: true };
           // brief confirmation toast (removed after 1.6 s; never part of a capture)
           const t = document.createElement('div');
-          t.textContent = '✓ Copied to clipboard';
+          t.textContent = toastText;
           t.style.cssText = 'all:initial;position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:2147483647;background:#111827;color:#fff;font:600 13px system-ui,sans-serif;padding:9px 14px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35)';
           (document.body || document.documentElement).appendChild(t);
           setTimeout(() => t.remove(), 1600);
           return { ok: true };
         } catch (e) { return { ok: false, error: `${e.name}: ${e.message}` }; }
       },
-      args: [dataUrl],
+      args: [dataUrl, toast],
     });
     return res?.result || { ok: false, error: 'no result' };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
+}
+
+/** Short confirmation message at the bottom of the page (e.g. after an automatic download). */
+export async function pageToast(tabId, text, error = false) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: (msg, err) => {
+        const t = document.createElement('div');
+        t.textContent = msg;
+        t.style.cssText = `all:initial;position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:2147483647;background:${err ? '#991b1b' : '#111827'};color:#fff;font:600 13px system-ui,sans-serif;padding:9px 14px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35);max-width:80vw`;
+        (document.body || document.documentElement).appendChild(t);
+        setTimeout(() => t.remove(), err ? 4500 : 2200);
+      },
+      args: [text, error],
+    });
+  } catch { /* page not scriptable */ }
 }

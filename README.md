@@ -16,6 +16,14 @@ A Chrome extension (Manifest V3) that combines **full‑page HD screenshots** (J
   - **PDF**: a single long page, or paged A4 / Letter in portrait or landscape with margins and smart page breaks that avoid cutting through text lines. JPEG data is embedded byte‑for‑byte (DCTDecode) at full resolution.
   - **PNG**: lossless.
 
+### After a screenshot: download + copy automatically
+By default, **Capture Full Page** (also Capture Visible Screen and the <kbd>Alt+Shift+S</kbd> bar) works in the background:
+1. the image is copied to the clipboard,
+2. it is saved to Downloads (JPG by default; PNG or PDF in Settings), using your filename pattern and subfolder,
+3. a short "✓ Saved to Downloads and copied to clipboard" message appears on the page.
+
+No editor tab opens. Each step can be switched on or off in **Settings → Screenshots → After a screenshot** (or in Screenshot Studio). Every capture is still kept in Capture History, where you can open it in the editor later.
+
 ### Productivity tools
 - **Copy to clipboard**: a **Copy** button in the editor (or <kbd>Ctrl+C</kbd>) copies the edited image. Settings → *After capture* can copy automatically, with or without opening the editor. If a page refuses clipboard access, the editor opens and copies instead.
 - **Select area**: drag a box on the page, then **Copy** (<kbd>Enter</kbd>) or **Edit** (<kbd>Shift+Enter</kbd>).

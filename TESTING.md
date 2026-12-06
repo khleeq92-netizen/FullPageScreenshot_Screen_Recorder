@@ -89,7 +89,7 @@ Run single suites with `xvfb-run -a node tests/e2e/run-e2e.mjs screenshot`, or s
 
 **performance** (4 tests): capture time and peak memory for 51 → 154 → 307 MP pages (memory stays flat, about 250 MB), a 2560×120,000 JPG export, a 60 s recording with flat memory, and media streams and the recorder document released after stop.
 
-**productivity** (13 tests): area selection with exact pixels on the clipboard, Esc cancel, a 3000 px element under a fixed header captured in full without the header, small-element crop, copy-only mode, editor copy with crop, step markers renumbering and presets, sensitive-data detection with exact positions and decoys ignored, auto-redact + copy (card-number contrast 95 → 5), clipboard fallback to the editor (page with `Permissions-Policy: clipboard-write=()`), the Alt+Shift+S screenshot bar keys, and opaque redaction at the image edge.
+**productivity** (14 tests): the default after-capture flow (background JPG download plus identical image on the clipboard, confirmation on the page, no editor tab), area selection with exact pixels on the clipboard, Esc cancel, a 3000 px element under a fixed header captured in full without the header, small-element crop, copy-only mode, editor copy with crop, step markers renumbering and presets, sensitive-data detection with exact positions and decoys ignored, auto-redact + copy (card-number contrast 95 → 5), clipboard fallback to the editor (page with `Permissions-Policy: clipboard-write=()`), the Alt+Shift+S screenshot bar keys, and opaque redaction at the image edge.
 
 **privacy** (7 tests):
 - production manifest permissions (no host access, no content scripts, local‑only CSP),

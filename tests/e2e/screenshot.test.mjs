@@ -30,7 +30,7 @@ export async function completedDownloads(p, afterId, count, ms = 60000) {
 }
 
 async function resetSettings(env) {
-  await env.ctrl.evaluate(() => chrome.storage.local.remove('settings'));
+  await env.ctrl.evaluate((b) => chrome.storage.local.set({ settings: b }), { autoDownload: false, autoCopy: false, openEditorAfterCapture: false });
 }
 
 async function exportFrom(env, itemId, kind, opts = {}) {
