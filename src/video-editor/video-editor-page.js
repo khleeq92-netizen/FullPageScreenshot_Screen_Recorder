@@ -592,12 +592,30 @@ async function runExport(o) {
   const thumb = await new Promise((r) => tc.toBlob(r, 'image/jpeg', 0.8));
   await putBlob(`${id}:thumb`, thumb);
   await putItem({ id, kind: 'video', title: `${item.title} (edited)`, url: item.url, createdAt: Date.now(), duration: result.duration, width: result.width, height: result.height, fps: result.fps, targetFps: result.fps, format: ext, mimeType: result.mimeType, size: blob.size, blobKey: `${id}:video`, thumbKey: `${id}:thumb`, parentId: item.id, source: 'edit', status: 'complete', warnings: result.warnings || [] });
-  try { const root = await navigator.storage.getDirectory(); await root.removeEntry(result.tmpName); } catch { /* ignore */ }
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   status.textContent = `Done in ${secs} s · ${result.width}×${result.height} · ${result.fps} fps · ${result.vCodec.toUpperCase()}${result.aCodec ? ` + ${result.aCodec.toUpperCase()}` : ''} · ${formatBytes(blob.size)}. Saved to Capture History.`;
   for (const w of result.warnings || []) toast(w, '', 8000);
   window.__lastVideoExport = { ...result, file: undefined, size: blob.size, itemId: id };
-  try { await downloadBlob(blob, name, ext, settings); } catch (e) { toast(e.message, 'error'); }
+  // Download the copy stored in Capture History. (The blob above still points at the temporary export
+  // file; deleting that file while Chrome reads it made downloads fail with "Check Internet connection".)
+  const stored = (await getBlob(`${id}:video`)) || blob;
+  const save = async () => {
+    try {
+      await downloadBlob(stored, name, ext, settings);
+      window.__lastVideoDownload = { ok: true };
+      return true;
+    } catch (e) {
+      window.__lastVideoDownload = { ok: false, error: e.message };
+      toast(e.message, 'error', 7000);
+      const retry = h('button', { class: 'btn', id: 'exp-retry-download', html: `${icon('download')}<span>Download again</span>` });
+      retry.addEventListener('click', async () => { if (await save()) retry.remove(); });
+      status.after(retry);
+      return false;
+    }
+  };
+  await save();
+  // Only now remove the temporary export file.
+  try { const root = await navigator.storage.getDirectory(); await root.removeEntry(result.tmpName); } catch { /* ignore */ }
 }
 
 // ------------------------------------------------------------------ chrome

@@ -33,12 +33,23 @@ async function openEditor(env, id) {
 }
 
 async function exportWith(p, opts) {
-  await p.evaluate(() => { window.__lastVideoExport = null; });
+  await p.evaluate(() => { window.__lastVideoExport = null; window.__lastVideoDownload = null; });
+  const beforeId = await p.evaluate(() => new Promise((r) => chrome.downloads.search({}, (d) => r(Math.max(0, ...d.map((x) => x.id))))));
   await p.evaluate((o) => window.__editor.runExport({ format: 'webm', resolution: 'source', fps: 'source', quality: 'high', audio: true, name: 'test', ...o }), opts);
   await p.waitForFunction(() => window.__lastVideoExport, null, { timeout: 180000 });
   const r = await p.evaluate(() => window.__lastVideoExport);
   if (r.error) throw new Error(r.error);
-  return r;
+  // The download must really complete, with exactly the exported bytes.
+  let dl = null;
+  for (let i = 0; i < 100 && !(dl && dl.state !== 'in_progress'); i++) {
+    dl = await p.evaluate((id) => new Promise((res) => chrome.downloads.search({}, (d) => res(d.filter((x) => x.id > id).sort((a, b) => b.id - a.id)[0] || null))), beforeId);
+    if (!dl || dl.state === 'in_progress') await sleep(150);
+  }
+  assert.ok(dl, 'a download was started');
+  assert.equal(dl.state, 'complete', `download ${dl.state}: ${dl.error || ''}`);
+  assert.equal(dl.fileSize, r.size, 'downloaded file has the exported size');
+  assert.equal(fs.statSync(dl.filename).size, r.size, 'file on disk is complete');
+  return { ...r, downloadedFile: dl.filename };
 }
 
 const isRed = (c) => c[0] > 180 && c[1] < 70 && c[2] < 70;
@@ -80,6 +91,7 @@ export const tests = [
     const f = await dumpBlob(env, `${r.itemId}:video`);
     const pr = probe(f);
     assert.ok(Math.abs(pr.duration - 3.0) < 0.15, `duration ${pr.duration}`);
+    assert.ok(Math.abs(probe(r.downloadedFile).duration - 3.0) < 0.15, 'the downloaded file is a playable video');
     let green = 0; const seen = [];
     for (let t = 0.05; t < pr.duration - 0.05; t += 0.2) { const c = frameAt(f, t, 320).px(160, 90); if (isGreen(c)) green++; seen.push(isRed(c) ? 'R' : isBlue(c) ? 'B' : isGreen(c) ? 'G' : '?'); }
     assert.equal(green, 0, `deleted green segment must not appear: ${seen.join('')}`);
