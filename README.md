@@ -1,5 +1,7 @@
 # FullPage HD Capture
 
+Developed by **Khaleeque Hussain**.
+
 A Chrome extension (Manifest V3) that combines **full‑page HD screenshots** (JPG / PDF / PNG) with a **screen & tab recorder** (microphone, tab/system audio, webcam overlay, cursor effects, live annotations) and a **built‑in video editor**. Everything runs locally: no account, no server, no uploads, no analytics.
 
 ## Features

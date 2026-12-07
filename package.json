@@ -26,5 +26,6 @@
     "mediabunny": "^1.66.5"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "author": "Khaleeque Hussain"
 }

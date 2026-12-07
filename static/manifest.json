@@ -4,6 +4,7 @@
   "short_name": "FullPage HD",
   "version": "1.0.0",
   "description": "Full-page HD screenshots (JPG/PDF), screen & tab recording with webcam, annotations and a built-in video editor. 100% local.",
+  "author": "Khaleeque Hussain",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon16.png",
