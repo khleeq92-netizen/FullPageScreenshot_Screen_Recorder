@@ -110,7 +110,54 @@ function elementPage() {
   <header>FIXED HEADER</header><div class="pad"><div id="card"></div></div><div id="target">${bands}</div><div class="pad"></div><div class="pad"></div></body></html>`;
 }
 
-const pages = { '/bands': bandsPage, '/lazy': lazyPage, '/infinite': infinitePage, '/inner': innerScrollPage, '/table': tablePage, '/article': articlePage, '/media': mediaPage, '/sensitive': sensitivePage, '/element': elementPage };
+function demoPage() {
+  // A realistic long page (fictional content) used for the sample screenshot in the overview PDF.
+  const trails = [['Ridge Loop', 'Moderate', 12.4, 640, '4 h 30'], ['Lakeside Path', 'Easy', 6.1, 120, '1 h 50'], ['Cedar Falls', 'Moderate', 9.8, 410, '3 h 40'], ['Summit Trail', 'Hard', 15.2, 1180, '7 h 10'], ['Meadow Walk', 'Easy', 4.3, 60, '1 h 20'], ['Eagle Crag', 'Hard', 11.7, 960, '6 h 05'], ['Pine Hollow', 'Easy', 5.6, 140, '1 h 45'], ['Glacier View', 'Moderate', 10.9, 720, '4 h 55']];
+  const month = [42, 55, 71, 88, 120, 164, 188, 176, 131, 94, 58, 46];
+  const mx = 200;
+  const bars = month.map((v, i) => `<rect x="${40 + i * 52}" y="${220 - v}" width="34" height="${v}" rx="4" fill="${i === 6 ? '#e8590c' : '#2f9e44'}"/><text x="${57 + i * 52}" y="240" text-anchor="middle" font-size="12" fill="#495057">${'JFMAMJJASOND'[i]}</text><text x="${57 + i * 52}" y="${214 - v}" text-anchor="middle" font-size="11" fill="#212529">${v}</text>`).join('');
+  const scene = (sky1, sky2, m1, m2, sun) => `<svg viewBox="0 0 1200 420" preserveAspectRatio="xMidYMid slice" style="width:100%;height:100%;display:block">
+    <defs><linearGradient id="s${sun}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky1}"/><stop offset="1" stop-color="${sky2}"/></linearGradient></defs>
+    <rect width="1200" height="420" fill="url(#s${sun})"/><circle cx="${sun}" cy="110" r="46" fill="#fff3bf" opacity=".9"/>
+    <path d="M0 300 L180 150 L300 240 L470 90 L640 260 L800 140 L980 250 L1200 120 V420 H0Z" fill="${m1}"/>
+    <path d="M0 350 L220 240 L420 330 L620 220 L860 330 L1050 250 L1200 300 V420 H0Z" fill="${m2}"/>
+    ${Array.from({ length: 40 }, (_, i) => `<path d="M${i * 31 + 8} 420 l10 -46 l10 46z" fill="#1b4332" opacity=".85"/>`).join('')}</svg>`;
+  const para = (t) => `<p>${t}</p>`;
+  const lorem = 'The trail climbs steadily through mixed forest before opening onto a granite shoulder with views across the valley. Water is available at the halfway hut from May to October; outside those months, carry at least two litres per person. Dogs are welcome on a lead, and the upper section is exposed to wind, so pack a warm layer even in summer.';
+  return `<!doctype html><html><head><title>Highland Trails Guide (sample)</title><style>
+  body{margin:0;font:17px/1.65 Georgia,serif;color:#212529;background:#fff}
+  header{position:sticky;top:0;background:#1b4332;color:#fff;display:flex;gap:24px;align-items:center;padding:12px 32px;font:600 15px system-ui,sans-serif;z-index:3}
+  header b{font-size:18px;margin-right:auto}
+  .hero{height:420px;position:relative}.hero h1{position:absolute;left:48px;bottom:36px;margin:0;color:#fff;font:700 54px system-ui,sans-serif;text-shadow:0 2px 12px rgba(0,0,0,.35)}
+  main{max-width:860px;margin:0 auto;padding:24px 32px}
+  h2{font:700 30px system-ui,sans-serif;margin:42px 0 10px;color:#1b4332}
+  table{border-collapse:collapse;width:100%;font:15px system-ui,sans-serif}th,td{padding:9px 10px;border-bottom:1px solid #dee2e6;text-align:left}th{background:#f1f3f5}
+  .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;color:#fff}.Easy{background:#2f9e44}.Moderate{background:#f08c00}.Hard{background:#c92a2a}
+  .note{font:13px system-ui,sans-serif;color:#868e96}
+  .photo{height:300px;border-radius:12px;overflow:hidden;margin:18px 0}
+  .tips{display:grid;grid-template-columns:1fr 1fr;gap:16px}.tips div{background:#ebfbee;border-left:4px solid #2f9e44;padding:12px 16px;font:15px/1.5 system-ui,sans-serif}
+  footer{background:#212529;color:#adb5bd;padding:40px 32px;font:14px system-ui,sans-serif;margin-top:40px}
+  </style></head><body>
+  <header><b>Highland Trails</b><span>Routes</span><span>Maps</span><span>Weather</span><span>Shop</span></header>
+  <div class="hero">${scene('#74c0fc', '#d0ebff', '#40916c', '#2d6a4f', 950)}<h1>Eight classic day hikes</h1></div>
+  <main>
+  <p class="note">Sample page created for this demo · Updated 7 December 2026 · 12 min read</p>
+  ${para(lorem)}${para(lorem)}
+  <h2>At a glance</h2>
+  <table><thead><tr><th>Trail</th><th>Level</th><th>Distance</th><th>Ascent</th><th>Time</th></tr></thead><tbody>
+  ${trails.map((t) => `<tr><td>${t[0]}</td><td><span class="tag ${t[1]}">${t[1]}</span></td><td>${t[2]} km</td><td>${t[3]} m</td><td>${t[4]}</td></tr>`).join('')}
+  </tbody></table>
+  <p class="note">Times are for a steady pace without long stops. Ascent is the total height climbed.</p>
+  <h2>When to go</h2>
+  ${para('Visitors per day, monthly average. July is the busiest month; for quiet trails choose May or September.')}
+  <svg viewBox="0 0 680 250" style="width:100%;height:auto">${bars}<line x1="30" x2="670" y1="220" y2="220" stroke="#adb5bd"/></svg>
+  ${trails.map((t, i) => `<h2>${i + 1}. ${t[0]}</h2><div class="photo">${scene(['#ffd8a8', '#a5d8ff', '#e599f7', '#b2f2bb'][i % 4], '#f8f9fa', ['#5c940d', '#1864ab', '#862e9c', '#2b8a3e'][i % 4], ['#2b8a3e', '#0b7285', '#5f3dc4', '#087f5b'][i % 4], 200 + i * 110)}</div>${para(lorem)}<div class="tips"><div><b>Start:</b> car park ${String.fromCharCode(65 + i)}, grid ${100 + i * 37}/${400 + i * 23}</div><div><b>Best for:</b> ${['families', 'views', 'waterfalls', 'experienced hikers', 'a short walk', 'scrambling', 'shade on hot days', 'photography'][i]}</div></div>`).join('')}
+  </main>
+  <footer>Highland Trails Guide is a fictional sample page used to demonstrate full-page capture. Small print stays sharp: 13 px text, thin 1 px lines and colour labels.</footer>
+  </body></html>`;
+}
+
+const pages = { '/bands': bandsPage, '/lazy': lazyPage, '/infinite': infinitePage, '/inner': innerScrollPage, '/table': tablePage, '/article': articlePage, '/media': mediaPage, '/sensitive': sensitivePage, '/element': elementPage, '/demo': demoPage };
 
 export function startServer(port = 0) {
   const server = http.createServer((req, res) => {
